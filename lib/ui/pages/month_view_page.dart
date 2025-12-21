@@ -1,101 +1,308 @@
 // lib/ui/pages/month_view_page.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'; // 用于复制到剪贴板
 import 'package:table_calendar/table_calendar.dart';
 import 'package:provider/provider.dart';
-import 'package:uuid/uuid.dart'; // 用于生成唯一ID
-import 'package:intl/intl.dart'; // 用于格式化时间显示
+import 'package:intl/intl.dart';
+import 'package:lunar/lunar.dart';
+
 import '../../logic/calendar_provider.dart';
 import '../../data/models/event_model.dart';
+import 'editor_page.dart';
+
+import '../../data/services/notification_service.dart';
 
 class MonthViewPage extends StatefulWidget {
+  const MonthViewPage({super.key});
+
   @override
   _MonthViewPageState createState() => _MonthViewPageState();
 }
 
 class _MonthViewPageState extends State<MonthViewPage> {
-  DateTime _focusedDay = DateTime.now(); // 当前日历显示的月份
-  DateTime? _selectedDay; // 用户点击选中的日期
+  DateTime _focusedDay = DateTime.now();
+  DateTime? _selectedDay;
+  
+  // 新增：控制当前是“月视图”还是“周视图”
+  CalendarFormat _calendarFormat = CalendarFormat.month; 
 
   @override
   void initState() {
     super.initState();
     _selectedDay = _focusedDay;
-    // 页面初始化完成后，让 Provider 去加载数据
     WidgetsBinding.instance.addPostFrameCallback((_) {
       Provider.of<CalendarProvider>(context, listen: false).loadEvents();
     });
   }
 
+  // --- 导出功能 (RFC 5545 生成器) ---
+  void _showExportDialog() {
+    final events = Provider.of<CalendarProvider>(context, listen: false).events;
+    
+    // 1. 拼接 ICS 格式字符串
+    StringBuffer sb = StringBuffer();
+    sb.writeln('BEGIN:VCALENDAR');
+    sb.writeln('VERSION:2.0');
+    sb.writeln('PRODID:-//TimeFlow//CN');
+    
+    for (var e in events) {
+      sb.writeln('BEGIN:VEVENT');
+      sb.writeln('UID:${e.uid}');
+      sb.writeln('SUMMARY:${e.title}');
+      // 时间格式化为 20231001T120000
+      String start = DateFormat('yyyyMMddTHHmmss').format(e.startTime);
+      String end = DateFormat('yyyyMMddTHHmmss').format(e.endTime);
+      sb.writeln('DTSTART:$start');
+      sb.writeln('DTEND:$end');
+      if (e.rrule != null && e.rrule!.isNotEmpty) {
+        sb.writeln('RRULE:${e.rrule}');
+      }
+      sb.writeln('END:VEVENT');
+    }
+    sb.writeln('END:VCALENDAR');
+
+    String icsContent = sb.toString();
+
+    // 2. 弹窗显示
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('导出日程 (ICS格式)'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('您可以复制下方内容，保存为 .ics 文件以导入其他日历：', 
+                style: TextStyle(fontSize: 12, color: Colors.grey)),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(8),
+                color: Colors.grey[200],
+                child: SelectableText(icsContent, style: const TextStyle(fontFamily: 'monospace', fontSize: 10)),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            child: const Text('复制'),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: icsContent));
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('已复制到剪贴板')));
+              Navigator.pop(ctx);
+            },
+          ),
+          TextButton(
+            child: const Text('关闭'),
+            onPressed: () => Navigator.pop(ctx),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // 自定义格子 (保持我们之前的完美优化)
+  Widget _buildCalendarCell(DateTime day, {required bool isSelected, required bool isToday, required bool hasEvent}) {
+    Lunar lunar = Lunar.fromDate(day);
+    String lunarText = lunar.getDayInChinese();
+    if (lunar.getDay() == 1) lunarText = "${lunar.getMonthInChinese()}月";
+    if (lunar.getFestivals().isNotEmpty) lunarText = lunar.getFestivals()[0];
+    if (lunar.getJieQi().isNotEmpty) lunarText = lunar.getJieQi();
+
+    Color numColor = Colors.black;
+    Color lunarColor = Colors.grey;
+    BoxDecoration? numDecoration;
+
+    if (isSelected) {
+      numDecoration = const BoxDecoration(color: Colors.blue, shape: BoxShape.circle);
+      numColor = Colors.white;
+      lunarColor = Colors.blue;
+    } else if (isToday) {
+      numDecoration = BoxDecoration(color: Colors.blue.withOpacity(0.3), shape: BoxShape.circle);
+      numColor = Colors.blue;
+    }
+
+    if (!isSelected && !isToday && (day.weekday == 6 || day.weekday == 7)) {
+      numColor = Colors.black87;
+    }
+
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 32, height: 32,
+            alignment: Alignment.center,
+            decoration: numDecoration,
+            child: Text('${day.day}', style: TextStyle(color: numColor, fontSize: 15, fontWeight: FontWeight.bold)),
+          ),
+          if (hasEvent)
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 2),
+              width: 5, height: 5,
+              decoration: const BoxDecoration(color: Colors.red, shape: BoxShape.circle),
+            )
+          else
+            const SizedBox(height: 9),
+          Text(lunarText, style: TextStyle(color: lunarColor, fontSize: 10), maxLines: 1, overflow: TextOverflow.ellipsis),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('TimeFlow 日历')),
+appBar: AppBar(
+        title: const Text('TimeFlow 日历'),
+        actions: [
+
+          // // --- 新增：测试通知按钮 ---
+          // IconButton(
+          //   icon: const Icon(Icons.notifications_active, color: Colors.orange), // 橙色铃铛
+          //   tooltip: "测试通知权限",
+          //   onPressed: () async {
+          //     // 调用 Service 发送
+          //     await NotificationService().showTestNotification();
+          //   },
+          // ),
+          // // -----------------------
+
+
+          // --- 新增：网络订阅按钮 ---
+          IconButton(
+            icon: const Icon(Icons.cloud_download),
+            tooltip: "订阅网络日历",
+            onPressed: () {
+              // 默认提供一个中国节假日的 ICS 地址 (GitHub 源)
+              final controller = TextEditingController(
+                text: "https://www.shuyz.com/githubfiles/china-holiday-calender/master/holidayCal.ics"
+              );
+              
+              showDialog(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: const Text('订阅日历'),
+                  content: TextField(
+                    controller: controller,
+                    decoration: const InputDecoration(
+                      labelText: 'ICS 链接 URL',
+                      hintText: 'http://example.com/calendar.ics',
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      child: const Text('取消'), 
+                      onPressed: () => Navigator.pop(ctx)
+                    ),
+                    TextButton(
+                      child: const Text('订阅'),
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('正在下载并解析...'))
+                        );
+                        
+                        try {
+                          await Provider.of<CalendarProvider>(context, listen: false)
+                              .subscribeToUrl(controller.text);
+                          
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('订阅成功！'))
+                          );
+                        } catch (e) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('失败: $e'))
+                          );
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          // -----------------------
+
+          // 原来的导出按钮
+          IconButton(
+            icon: const Icon(Icons.upload_file),
+            tooltip: "导出日程",
+            onPressed: _showExportDialog,
+          )
+        ],
+      ),
       body: Column(
         children: [
-          // --- 1. 日历组件区域 ---
           Consumer<CalendarProvider>(
             builder: (context, provider, child) {
               return TableCalendar(
-                locale: 'zh_CN', // 如果报错，暂时删掉这行，后续教你配置中文
+                locale: 'zh_CN',
                 firstDay: DateTime.utc(2020, 1, 1),
                 lastDay: DateTime.utc(2030, 12, 31),
                 focusedDay: _focusedDay,
                 currentDay: DateTime.now(),
                 
-                // 选中样式逻辑
-                selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
+                // --- 新增：视图切换配置 ---
+                calendarFormat: _calendarFormat, // 绑定当前视图状态
+                onFormatChanged: (format) {
+                  // 当用户点击“周”或“月”时触发
+                  setState(() {
+                    _calendarFormat = format;
+                  });
+                },
+                availableCalendarFormats: const {
+                  CalendarFormat.month: '月视图',
+                  CalendarFormat.week: '周视图',
+                  // CalendarFormat.twoWeeks: '双周', // 如果需要也可以加
+                },
+                // ---------------------
                 
-                // 加载事件的小圆点 (关键)
+                selectedDayPredicate: (day) => isSameDay(_selectedDay, day),
                 eventLoader: (day) => provider.getEventsForDay(day),
                 
-                // 点击日期回调
                 onDaySelected: (selectedDay, focusedDay) {
                   setState(() {
                     _selectedDay = selectedDay;
-                    _focusedDay = focusedDay; // 更新日历翻页状态
+                    _focusedDay = focusedDay;
                   });
                 },
                 onPageChanged: (focusedDay) {
                   _focusedDay = focusedDay;
                 },
-                
-                // 样式美化
-                calendarStyle: CalendarStyle(
-                  markerDecoration: BoxDecoration(
-                    color: Colors.blue, // 有日程的日期下面显示蓝色小圆点
-                    shape: BoxShape.circle,
-                  ),
-                  todayDecoration: BoxDecoration(
-                    color: Colors.blue.withOpacity(0.5),
-                    shape: BoxShape.circle,
-                  ),
-                  selectedDecoration: BoxDecoration(
-                    color: Colors.blue,
-                    shape: BoxShape.circle,
-                  ),
+
+                calendarBuilders: CalendarBuilders(
+                  defaultBuilder: (context, day, focusedDay) => 
+                      _buildCalendarCell(day, isSelected: false, isToday: false, hasEvent: provider.getEventsForDay(day).isNotEmpty),
+                  selectedBuilder: (context, day, focusedDay) => 
+                      _buildCalendarCell(day, isSelected: true, isToday: false, hasEvent: provider.getEventsForDay(day).isNotEmpty),
+                  todayBuilder: (context, day, focusedDay) => 
+                      _buildCalendarCell(day, isSelected: false, isToday: true, hasEvent: provider.getEventsForDay(day).isNotEmpty),
                 ),
-                headerStyle: HeaderStyle(
-                  formatButtonVisible: false, // 隐藏 "2 weeks" 按钮
+
+                calendarStyle: const CalendarStyle(markersMaxCount: 0),
+                headerStyle: const HeaderStyle(
+                  formatButtonVisible: true, // 开启切换按钮
+                  formatButtonShowsNext: false, // 点击不直接跳下一个，而是显示文字
                   titleCentered: true,
                 ),
+                
+                // 增加行高，防止农历文字溢出
+                rowHeight: 60, 
               );
             },
           ),
-          
           const Divider(height: 1),
 
-          // --- 2. 选中日期的日程列表 ---
           Expanded(
             child: Consumer<CalendarProvider>(
               builder: (context, provider, child) {
-                // 获取当前选中日期的事件
-                final events = _selectedDay == null 
-                    ? [] 
-                    : provider.getEventsForDay(_selectedDay!);
+                final events = _selectedDay == null ? [] : provider.getEventsForDay(_selectedDay!);
                 
                 if (events.isEmpty) {
-                  return Center(child: Text("今天没有安排", style: TextStyle(color: Colors.grey)));
+                  return const Center(child: Text("今天没有安排\n点击右下角添加", textAlign: TextAlign.center, style: TextStyle(color: Colors.grey)));
                 }
 
                 return ListView.builder(
@@ -103,16 +310,23 @@ class _MonthViewPageState extends State<MonthViewPage> {
                   itemBuilder: (context, index) {
                     final event = events[index];
                     return Dismissible(
-                      // 滑动删除功能
                       key: Key(event.id.toString()),
-                      background: Container(color: Colors.red),
+                      direction: DismissDirection.endToStart,
+                      background: Container(color: Colors.red, alignment: Alignment.centerRight, padding: const EdgeInsets.only(right: 20), child: const Icon(Icons.delete, color: Colors.white)),
                       onDismissed: (direction) {
                         provider.deleteEvent(event.id!);
+                        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已删除: ${event.title}')));
                       },
-                      child: ListTile(
-                        leading: Icon(Icons.event, color: Colors.blue),
-                        title: Text(event.title),
-                        subtitle: Text(DateFormat('HH:mm').format(event.startTime)),
+                      child: Card(
+                        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        child: ListTile(
+                          leading: const CircleAvatar(backgroundColor: Colors.blue, child: Icon(Icons.event, color: Colors.white, size: 20)),
+                          title: Text(event.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text("${DateFormat('HH:mm').format(event.startTime)} - ${DateFormat('HH:mm').format(event.endTime)}"),
+                          onTap: () {
+                            Navigator.push(context, MaterialPageRoute(builder: (context) => EditorPage(event: event)));
+                          },
+                        ),
                       ),
                     );
                   },
@@ -122,25 +336,11 @@ class _MonthViewPageState extends State<MonthViewPage> {
           ),
         ],
       ),
-      
-      // --- 3. 临时的测试按钮 (点击直接添加数据) ---
+
       floatingActionButton: FloatingActionButton(
-        child: Icon(Icons.add),
+        child: const Icon(Icons.add),
         onPressed: () {
-          // 这里我们先模拟添加数据，下一阶段再做输入框页面
-          if (_selectedDay == null) return;
-          
-          final newEvent = EventModel(
-            uid: const Uuid().v4(),
-            title: "测试日程 ${DateTime.now().minute}:${DateTime.now().second}",
-            startTime: _selectedDay!,
-            endTime: _selectedDay!.add(Duration(hours: 1)),
-          );
-          
-          // 调用 Provider 添加数据
-          Provider.of<CalendarProvider>(context, listen: false).addEvent(newEvent);
-          
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('已添加测试日程')));
+          Navigator.push(context, MaterialPageRoute(builder: (context) => EditorPage(selectedDate: _selectedDay)));
         },
       ),
     );

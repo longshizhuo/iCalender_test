@@ -62,4 +62,12 @@ class DBHelper {
     Database db = await database;
     return await db.delete('events', where: 'id = ?', whereArgs: [id]);
   }
+
+// 更新日程
+  Future<int> updateEvent(Map<String, dynamic> row) async {
+    Database db = await database;
+    int id = row['id'];
+    return await db.update('events', row, where: 'id = ?', whereArgs: [id]);
+  }
+
 }

@@ -7,11 +7,17 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'logic/calendar_provider.dart';
 import 'ui/pages/month_view_page.dart';
 
+import 'data/services/notification_service.dart'; 
+
 void main() async {
   // 确保 Flutter 绑定初始化
   WidgetsFlutterBinding.ensureInitialized();
   // 初始化日期格式化数据 (为了显示中文日历)
   await initializeDateFormatting();
+
+  // 初始化通知
+  await NotificationService().init();
+
 
   runApp(
     // 注入全局状态管理器
