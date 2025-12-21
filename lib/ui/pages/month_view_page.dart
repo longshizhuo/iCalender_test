@@ -159,16 +159,16 @@ appBar: AppBar(
         title: const Text('TimeFlow 日历'),
         actions: [
 
-          // // --- 新增：测试通知按钮 ---
-          // IconButton(
-          //   icon: const Icon(Icons.notifications_active, color: Colors.orange), // 橙色铃铛
-          //   tooltip: "测试通知权限",
-          //   onPressed: () async {
-          //     // 调用 Service 发送
-          //     await NotificationService().showTestNotification();
-          //   },
-          // ),
-          // // -----------------------
+          // --- 新增：测试通知按钮 ---
+          IconButton(
+            icon: const Icon(Icons.notifications_active, color: Colors.orange), // 橙色铃铛
+            tooltip: "测试通知权限",
+            onPressed: () async {
+              // 调用 Service 发送
+              await NotificationService().showTestNotification();
+            },
+          ),
+          // -----------------------
 
 
           // --- 新增：网络订阅按钮 ---

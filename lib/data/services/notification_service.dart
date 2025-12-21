@@ -16,6 +16,16 @@ class NotificationService {
 
   Future<void> init() async {
     tz.initializeTimeZones();
+
+    // --- 新增：强制设置时区为上海 (解决模拟器时区错乱问题) ---
+    try {
+      tz.setLocalLocation(tz.getLocation('Asia/Shanghai'));
+    } catch (e) {
+      print("设置时区失败 (可能是本地库没加载完): $e");
+    }
+    // ----------------------------------------------------
+
+
     const AndroidInitializationSettings initializationSettingsAndroid =
         AndroidInitializationSettings('@mipmap/ic_launcher');
     const DarwinInitializationSettings initializationSettingsDarwin =
@@ -35,6 +45,23 @@ class NotificationService {
 
   Future<void> scheduleNotification(int id, String title, DateTime scheduledTime) async {
     if (scheduledTime.isBefore(DateTime.now())) return;
+
+// --- 新增：打印调试日志 ---
+    print("====== 闹钟调试日志 ======");
+    print("1. 当前手机时间: ${DateTime.now()}");
+    print("2. 用户设定时间: $scheduledTime");
+    
+    final tzTime = tz.TZDateTime.from(scheduledTime, tz.local);
+    print("3. 转换后时区时间: $tzTime");
+    
+    if (scheduledTime.isBefore(DateTime.now())) {
+      print("❌ 错误：设定时间在当前时间之前，闹钟不会响！");
+      return;
+    } else {
+      print("✅ 状态：时间有效，准备注册闹钟...");
+    }
+    // -------------------------
+
     await flutterLocalNotificationsPlugin.zonedSchedule(
       id,
       '日程提醒',
@@ -46,7 +73,7 @@ class NotificationService {
           importance: Importance.max, priority: Priority.high,
         ),
       ),
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      androidScheduleMode: AndroidScheduleMode.alarmClock,
       uiLocalNotificationDateInterpretation:
           UILocalNotificationDateInterpretation.absoluteTime,
     );
